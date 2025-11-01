@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Voice Assistant UI</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- Load Tone.js for subtle audio feedback -->
+    <script src="https://unpkg.com/tone@14.8.49/build/Tone.js"></script>
+    
+    <!-- Configure Tailwind for custom colors and the Inter font -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary': '#4F46E5', // Indigo
+                        'secondary': '#6EE7B7', // Emerald
+                        'dark-bg': '#0F172A', // Slate-900
+                        'dark-card': '#1E293B', // Slate-800
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    animation: {
+                        'pulse-slow': 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Custom pulsing ring for the listening visualizer */
+        .ring-pulse {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            border-radius: 50%;
+            border: 4px solid var(--primary-color);
+            opacity: 0;
+            animation: ring-animate 2s ease-out infinite;
+        }
+
+        /* Define animation variables for use with the Tailwind primary color */
+        :root {
+            --primary-color: #4F46E5;
+        }
+
+        @keyframes ring-animate {
+            0% {
+                transform: scale(0.6);
+                opacity: 0.8;
+            }
+            100% {
+                transform: scale(1.5);
+                opacity: 0;
+            }
+        }
+    </style>
+    
+    <!-- Firebase Imports for initial setup (Mandatory) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Initialization (Mandatory Boilerplate)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof _firebase_config !== 'undefined' ? JSON.parse(_firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            const app = initializeApp(firebaseConfig);
+            const auth = getAuth(app);
+            const db = getFirestore(app);
+            setLogLevel('Debug');
+            
+            // Sign in with custom token or anonymously
+            if (initialAuthToken) {
+                signInWithCustomToken(auth, initialAuthToken).catch(error => {
+                    console.error("Firebase Custom Token Sign-In Failed:", error);
+                    signInAnonymously(auth); // Fallback to anonymous
+                });
+            } else {
+                signInAnonymously(auth);
+            }
+        } else {
+            console.warn("Firebase config not available. Running UI demo without persistence.");
+        }
+    </script>
+</head>
+
+<body class="bg-dark-bg text-gray-100 min-h-screen flex items-center justify-center p-4 font-sans">
+
+    <main class="w-full max-w-md bg-dark-card shadow-2xl rounded-3xl p-6 md:p-8 space-y-6">
+        
+        <!-- Search Bar Input -->
+        <section class="mb-4">
+            <div class="relative flex items-center">
+                <input type="text" id="search-input" placeholder="Type your query or tap mic..."
+                       class="w-full pl-10 pr-12 py-3 bg-gray-700/50 text-gray-200 border border-gray-700 rounded-full focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all duration-200 placeholder-gray-500"
+                       onkeydown="handleSearchKey(event)">
+                <i data-lucide="search" class="w-5 h-5 text-gray-400 absolute left-3"></i>
+                <!-- Send button for mobile touch target -->
+                <button id="search-submit" class="absolute right-2 p-1 text-primary hover:text-secondary rounded-full" onclick="handleManualSearch()">
+                    <i data-lucide="send" class="w-5 h-5"></i>
+                </button>
+            </div>
+        </section>
+
+        <!-- Status and Response Area -->
+        <section class="min-h-[120px] flex flex-col justify-end">
+            <p id="status-text" class="text-secondary text-sm font-medium transition-opacity duration-300 opacity-100 mb-2">
+                Assistant is ready...
+            </p>
+            <div class="bg-gray-700/50 p-4 rounded-xl h-24 overflow-y-auto shadow-inner">
+                <p id="response-text" class="text-lg text-gray-200">
+                    "Hello! I am the AI fact checker. Give me the Job...."
+                </p>
+            </div>
+        </section>
+
+        <!-- Visualizer Area (Microphone Button and Pulse Effect) -->
+        <section class="flex justify-center items-center py-6">
+            <div id="mic-container" class="relative flex items-center justify-center w-36 h-36">
+                
+                <!-- Pulsing Ring 1 (Only visible when listening) -->
+                <div id="pulse-ring-1" class="ring-pulse hidden" style="--primary-color: #6EE7B7; animation-duration: 2s; animation-delay: 0s;"></div>
+                
+                <!-- Pulsing Ring 2 (Only visible when listening) -->
+                <div id="pulse-ring-2" class="ring-pulse hidden" style="--primary-color: #4F46E5; animation-duration: 2s; animation-delay: 1s;"></div>
+
+                <!-- Main Microphone Button -->
+                <button id="mic-button" 
+                        class="relative z-10 w-24 h-24 flex items-center justify-center rounded-full transition-all duration-300 
+                               bg-primary hover:bg-indigo-600 shadow-xl focus:outline-none focus:ring-4 focus:ring-primary/50 
+                               transform active:scale-95"
+                        onclick="toggleListening()">
+                    
+                    <i id="mic-icon" data-lucide="mic" class="w-8 h-8 text-white transition-transform duration-300"></i>
+                </button>
+            </div>
+        </section>
+
+        <!-- Instructions/Controls Area -->
+        <section class="text-center text-gray-400 text-sm">
+            <p id="sub-status">Tap the button to ask your question.</p>
+        </section>
+
+    </main>
+
+    <script>
+        const micButton = document.getElementById('mic-button');
+        const micIcon = document.getElementById('mic-icon');
+        const statusText = document.getElementById('status-text');
+        const responseText = document.getElementById('response-text');
+        const subStatus = document.getElementById('sub-status');
+        const pulseRing1 = document.getElementById('pulse-ring-1');
+        const pulseRing2 = document.getElementById('pulse-ring-2');
+        const searchInput = document.getElementById('search-input'); // New element reference
+
+        let isListening = false;
+        let synthesizer = null;
+        // UPDATED: Changed the initial welcome message here
+        const initialResponse = "Hello! I am the AI fact checker. Give me the Job....";
+
+        // --- Tone.js Setup for Audio Feedback ---
+        async function initializeAudio() {
+            try {
+                // Initialize Tone.js context
+                await Tone.start(); 
+                console.log("Audio context started.");
+                
+                // Create a simple synth for button clicks (a subtle beep)
+                synthesizer = new Tone.Synth({
+                    oscillator: { type: "sine" },
+                    envelope: {
+                        attack: 0.005,
+                        decay: 0.1,
+                        sustain: 0.01,
+                        release: 0.05,
+                    }
+                }).toDestination();
+
+            } catch (e) {
+                console.error("Tone.js failed to start:", e);
+            }
+        }
+
+        // Call initialization on window load
+        window.onload = initializeAudio;
+
+
+        // --- Manual Search Functionality ---
+        function handleManualSearch() {
+            const query = searchInput.value.trim();
+            if (query.length > 0) {
+                // Simulate submitting the query
+                responseText.textContent = User (Typed): ${query};
+                searchInput.value = '';
+                updateUI('thinking');
+            } else {
+                statusText.textContent = "Please enter a query to search.";
+            }
+        }
+
+        function handleSearchKey(event) {
+            // Trigger manual search when Enter is pressed
+            if (event.key === 'Enter') {
+                handleManualSearch();
+            }
+        }
+
+        // --- UI State Management ---
+        function updateUI(state) {
+            // State: 'idle', 'listening', 'thinking'
+            
+            // Shared element updates
+            let lucideIcon = 'mic'; // Default icon
+            let buttonClasses = 'bg-primary hover:bg-indigo-600';
+            let status = '';
+            let sub = '';
+            
+            // Hide all pulse rings by default
+            pulseRing1.classList.add('hidden');
+            pulseRing2.classList.add('hidden');
+            micIcon.style.transform = 'scale(1)'; // Default icon size
+
+            switch (state) {
+                case 'listening':
+                    isListening = true;
+                    lucideIcon = 'pause-circle';
+                    buttonClasses = 'bg-red-500 hover:bg-red-600';
+                    status = 'Listening... Please speak now.';
+                    sub = 'Tap again to stop recording.';
+                    // Show pulse rings
+                    pulseRing1.classList.remove('hidden');
+                    pulseRing2.classList.remove('hidden');
+                    // Play start sound
+                    if (synthesizer) {
+                        synthesizer.triggerAttackRelease("C4", "8n");
+                    }
+                    break;
+                    
+                case 'thinking':
+                    isListening = false;
+                    lucideIcon = 'loader'; // Loading indicator
+                    buttonClasses = 'bg-yellow-500 hover:bg-yellow-600 animate-pulse';
+                    status = 'Processing your request...';
+                    sub = 'Waiting for response.';
+                    micIcon.style.transform = 'rotate(360deg)'; // Spin the loader icon
+                    // Play stop sound
+                    if (synthesizer) {
+                        synthesizer.triggerAttackRelease("E5", "16n");
+                    }
+                    
+                    // Simulate a response after 2 seconds
+                    setTimeout(() => {
+                        responseText.textContent = "Fact Check: The capital of France is indeed Paris. The claim is verified.";
+                        updateUI('idle');
+                    }, 2000);
+                    
+                    break;
+
+                case 'idle':
+                default:
+                    isListening = false;
+                    lucideIcon = 'mic';
+                    buttonClasses = 'bg-primary hover:bg-indigo-600';
+                    status = 'Assistant is ready...';
+                    sub = 'Tap the button to ask your question.';
+                    micButton.classList.remove('animate-pulse');
+                    break;
+            }
+
+            // Apply updates
+            statusText.textContent = status;
+            subStatus.textContent = sub;
+            micButton.className = micButton.className.split(' ').filter(c => !c.startsWith('bg-') && !c.startsWith('hover:bg-') && c !== 'animate-pulse').join(' ') + ' ' + buttonClasses;
+            
+            // Update the icon
+            micIcon.setAttribute('data-lucide', lucideIcon);
+            lucide.createIcons(); // Re-render Lucide icons
+        }
+
+        function toggleListening() {
+            if (isListening) {
+                // Was listening, now stop and start thinking
+                responseText.textContent = "User (Voice): Please fact-check the statement: 'The capital of France is Paris.'";
+                updateUI('thinking');
+            } else {
+                // Was idle/thinking, now start listening
+                responseText.textContent = "Listening for your voice...";
+                updateUI('listening');
+            }
+        }
+        
+        // Initial setup on DOMContentLoaded
+        document.addEventListener('DOMContentLoaded', () => {
+            updateUI('idle');
+            responseText.textContent = initialResponse;
+        });
+
+    </script>
+</body>
+</html>
